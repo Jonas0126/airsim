@@ -27,13 +27,17 @@ class AirSimSingleDroneEnvgGenesis(gym.Env):
         
         # 獎勵函數的權重
         self.reward_scales = {
-            "target": 2.0,   
-            "smooth": -0.1,  
-            "yaw": 0.5,      
-            "angular": -0.05,
-            "crash": -10.0   
+            "dist": 1.0,       # 距離重要性
+            "speed": 0.1,      # 速度懲罰重要性
+            "smooth": 0.01,    # 動作平滑性重要性
+            "ang_vel": 0.05,   # 角速度懲罰重要性
+            "crash": 10.0,     # crash 懲罰強度（實際上會用 -crash）
         }
-        
+
+        # 用於速度懲罰權重的尺度（約略等於你想要的 hover 半徑）
+        self.hover_radius = 0.5
+        self.hover_sigma = self.hover_radius
+
         # 應用 dt 縮放
         for k in self.reward_scales:
             self.reward_scales[k] *= self.step_length
@@ -87,6 +91,7 @@ class AirSimSingleDroneEnvgGenesis(gym.Env):
         self.last_base_pos = np.zeros(3, dtype=np.float32)
         self.last_rel_pos = np.zeros(3, dtype=np.float32)
         
+        self.was_hovering = False
         # self._setup_flight()
 
     def _init_client(self):
@@ -197,6 +202,8 @@ class AirSimSingleDroneEnvgGenesis(gym.Env):
     def _reward_angular(self):
         return np.linalg.norm(self.state["base_ang_vel"] / math.pi)
 
+
+    # State 1 reward func : PPO_56
     # def _compute_reward_and_done(self):
     #     """ 整合所有獎勵與終止條件 """
         
@@ -241,55 +248,181 @@ class AirSimSingleDroneEnvgGenesis(gym.Env):
 
     #     return total_reward, terminated
 
+    # State 2 reward func : PPO_57
+    # def _compute_reward_and_done(self):
+    #     terminated = False
+    #     pos = self.state["base_pos"]
+    #     rel_pos = self.rel_pos
+    #     lin_vel = self.state["base_lin_vel"]
+
+    #     # --- Crash 判斷 ---
+    #     crash_cond = (
+    #         (abs(self.state["base_euler"][1]) > 80) or
+    #         (abs(self.state["base_euler"][0]) > 80) or
+    #         (abs(rel_pos[0]) > 5.0) or
+    #         (abs(rel_pos[1]) > 5.0) or
+    #         (pos[2] > 0.0) or
+    #         self.state["collision"]
+    #     )
+    #     if crash_cond:
+    #         terminated = True
+
+    #     dist = np.linalg.norm(rel_pos)
+    #     hover_threshold = 0.5  # 判斷懸停區域
+
+    #     if dist >= hover_threshold:
+    #         # --- 移動階段：速度越大 reward 越高 ---
+    #         # 計算速度沿目標方向的投影
+    #         direction = rel_pos / (dist + 1e-8)
+    #         speed_toward_target = np.dot(-lin_vel, direction)  # 負號因為 rel_pos = target - pos
+    #         rew_move = self.reward_scales["target"] * np.tanh(speed_toward_target)
+    #         rew_hover = 0.0
+    #     else:
+    #         # --- 懸停階段：速度越小 reward 越高 ---
+    #         rew_hover = self.reward_scales["target"] * (1.0 - np.tanh(np.linalg.norm(lin_vel)))
+    #         rew_move = self.reward_scales["target"] * (1.0 - np.tanh(dist))  # 保持距離接近目標也有 reward
+
+    #     # --- 平滑性獎勵 ---
+    #     rew_smooth = self._reward_smooth() * self.reward_scales["smooth"]
+    #     # --- Yaw 獎勵 ---
+    #     rew_yaw = self._reward_yaw() * self.reward_scales["yaw"]
+    #     # --- Angular velocity 懲罰 ---
+    #     rew_ang = self._reward_angular() * self.reward_scales["angular"]
+
+    #     total_reward = rew_move + rew_hover + rew_smooth + rew_yaw + rew_ang
+
+    #     if crash_cond:
+    #         total_reward += self.reward_scales["crash"]
+
+    #     if self.steps >= self.max_episode_steps:
+    #         terminated = True
+
+    #     return total_reward, terminated
+
+
+    # # State 3 reward func : PPO_58
+    # def _compute_reward_and_done(self):
+    #     terminated = False
+    #     pos = self.state["base_pos"]
+    #     rel_pos = self.rel_pos
+    #     lin_vel = self.state["base_lin_vel"]
+
+    #     # --- Crash 判斷 ---
+    #     crash_cond = (
+    #         (abs(self.state["base_euler"][1]) > 80) or
+    #         (abs(self.state["base_euler"][0]) > 80) or
+    #         (abs(rel_pos[0]) > 5.0) or
+    #         (abs(rel_pos[1]) > 5.0) or
+    #         (pos[2] > 0.0) or
+    #         self.state["collision"]
+    #     )
+    #     if crash_cond:
+    #         terminated = True
+
+    #     dist = np.linalg.norm(rel_pos)
+    #     hover_threshold = 0.5  # 判斷懸停區域
+
+    #     if dist >= hover_threshold:
+    #         # --- 移動階段 ---
+    #         direction = rel_pos / (dist + 1e-8)
+    #         speed_toward_target = np.dot(-lin_vel, direction)
+    #         rew_move = self.reward_scales["target"] * np.tanh(speed_toward_target)
+    #         rew_hover = 0.0
+    #     else:
+    #         # --- 懸停階段 ---
+    #         rew_hover = self.reward_scales["target"] * (1.0 - np.tanh(np.linalg.norm(lin_vel)))
+    #         rew_move = self.reward_scales["target"] * (1.0 - np.tanh(dist))
+
+    #     # ---------------------------------------------------------------------
+    #     # [新增] 距離懲罰：離目標越遠扣分越多 (改善衝過頭)
+    #     # ---------------------------------------------------------------------
+    #     rew_distance_penalty = - self.reward_scales.get("distance_penalty", 0.1) * (dist ** 2)  # <--- 新增這行
+
+    #     # --- 其他獎勵計算 ---
+    #     rew_smooth = self._reward_smooth() * self.reward_scales["smooth"]
+    #     rew_yaw = self._reward_yaw() * self.reward_scales["yaw"]
+    #     rew_ang = self._reward_angular() * self.reward_scales["angular"]
+
+    #     # ---------------------------------------------------------------------
+    #     # [修改] 將 rew_distance_penalty 加入總分
+    #     # ---------------------------------------------------------------------
+    #     total_reward = rew_move + rew_hover + rew_distance_penalty + rew_smooth + rew_yaw + rew_ang  # <--- 加入 rew_distance_penalty
+
+    #     if crash_cond:
+    #         total_reward += self.reward_scales["crash"]
+
+    #     if self.steps >= self.max_episode_steps:
+    #         terminated = True
+
+    #     return total_reward, terminated
+
+    # 平穩項目標飛行並懸停
     def _compute_reward_and_done(self):
         terminated = False
+
         pos = self.state["base_pos"]
         rel_pos = self.rel_pos
         lin_vel = self.state["base_lin_vel"]
+        ang_vel = self.state["base_ang_vel"]
+        euler = self.state["base_euler"]
 
-        # --- Crash 判斷 ---
+        # === 1. 基本量 ===
+        dist = np.linalg.norm(rel_pos)
+        speed_norm = np.linalg.norm(lin_vel)
+        ang_norm = np.linalg.norm(ang_vel)
+
+        # === 2. Crash 判斷 ===
         crash_cond = (
-            (abs(self.state["base_euler"][1]) > 80) or
-            (abs(self.state["base_euler"][0]) > 80) or
-            (abs(rel_pos[0]) > 5.0) or
-            (abs(rel_pos[1]) > 5.0) or
-            (pos[2] > 0.0) or
+            (abs(euler[1]) > 80) or     # pitch 過大
+            (abs(euler[0]) > 80) or     # roll 過大
+            (abs(rel_pos[0]) > 5.0) or  # 飛太遠 X
+            (abs(rel_pos[1]) > 5.0) or  # 飛太遠 Y
+            (pos[2] > 0.0) or           # 撞地（NED: z > 0 視為撞地/穿地）
             self.state["collision"]
         )
         if crash_cond:
             terminated = True
 
-        dist = np.linalg.norm(rel_pos)
-        hover_threshold = 0.5  # 判斷懸停區域
+        # === 3. 距離 reward（唯一主要目標）===
+        #   越靠近目標越好；永遠單調、連續
+        rew_dist = - dist * self.reward_scales["dist"]
 
-        if dist >= hover_threshold:
-            # --- 移動階段：速度越大 reward 越高 ---
-            # 計算速度沿目標方向的投影
-            direction = rel_pos / (dist + 1e-8)
-            speed_toward_target = np.dot(-lin_vel, direction)  # 負號因為 rel_pos = target - pos
-            rew_move = self.reward_scales["target"] * np.tanh(speed_toward_target)
-            rew_hover = 0.0
+        # === 4. 速度懲罰（靠近目標時才在意速度）===
+        #   使用高斯型權重，使得離目標遠時可以快飛，近時才要求變慢
+        sigma = self.hover_sigma
+        if sigma > 1e-6:
+            w_hover = math.exp(- (dist ** 2) / (2.0 * sigma ** 2))
         else:
-            # --- 懸停階段：速度越小 reward 越高 ---
-            rew_hover = self.reward_scales["target"] * (1.0 - np.tanh(np.linalg.norm(lin_vel)))
-            rew_move = self.reward_scales["target"] * (1.0 - np.tanh(dist))  # 保持距離接近目標也有 reward
+            w_hover = 1.0
 
-        # --- 平滑性獎勵 ---
-        rew_smooth = self._reward_smooth() * self.reward_scales["smooth"]
-        # --- Yaw 獎勵 ---
-        rew_yaw = self._reward_yaw() * self.reward_scales["yaw"]
-        # --- Angular velocity 懲罰 ---
-        rew_ang = self._reward_angular() * self.reward_scales["angular"]
+        rew_speed = - w_hover * speed_norm * self.reward_scales["speed"]
 
-        total_reward = rew_move + rew_hover + rew_smooth + rew_yaw + rew_ang
+        # === 5. 動作平滑性懲罰 ===
+        rew_smooth = - np.sum((self.curr_action - self.last_actions) ** 2) * self.reward_scales["smooth"]
 
+        # === 6. 角速度懲罰（姿態穩定）===
+        rew_ang = - ang_norm * self.reward_scales["ang_vel"]
+
+        # === 7. Crash 懲罰 ===
+        rew_crash = 0.0
         if crash_cond:
-            total_reward += self.reward_scales["crash"]
+            rew_crash = - self.reward_scales["crash"]
 
+        # === 8. Combine total reward ===
+        total_reward = (
+            rew_dist +
+            rew_speed +
+            rew_smooth +
+            rew_ang +
+            rew_crash
+        )
+
+        # === 9. Episode 長度終止 ===
         if self.steps >= self.max_episode_steps:
             terminated = True
 
         return total_reward, terminated
+
 
     def step(self, action):
         self.curr_action = action
@@ -310,6 +443,8 @@ class AirSimSingleDroneEnvgGenesis(gym.Env):
         }
 
         return obs, reward, terminated, False, info
+
+
 
     def reset(self, seed=None, options=None):
         super().reset(seed=seed)

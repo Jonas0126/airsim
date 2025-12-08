@@ -76,10 +76,10 @@ for idx in "${!CREATED_NUMS[@]}"; do
         # 判斷是不是最後一個 instance
         if [ $idx -lt $((NUM_COUNT - 1)) ]; then
             # 其他 instance 使用 -nullrhi
-            gnome-terminal -- bash -c "cd '$APP_DIR' && ./Blocks.sh -nullrhi -windowed -resx=640-resy=360 -settings='${NEW_SETTINGS}'; exec bash"
+            gnome-terminal -- bash -c "cd '$APP_DIR' && ./Blocks.sh -nullrhi -NoSound -norhithread -windowed -resx=640-resy=360 -settings='${NEW_SETTINGS}'; exec bash"
         else
             # 最後一個正常 window
-            gnome-terminal -- bash -c "cd '$APP_DIR' && ./Blocks.sh -windowed -resx=640 -resy=360 -settings='${NEW_SETTINGS}'; exec bash"
+            gnome-terminal -- bash -c "cd '$APP_DIR' && ./Blocks.sh -NoSound -norhithread -windowed -resx=640 -resy=360 -settings='${NEW_SETTINGS}'; exec bash"
         fi
 
         sleep 2
