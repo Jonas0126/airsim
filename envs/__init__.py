@@ -20,3 +20,7 @@ register(
     id="airsim_highlevel_hover-v0",
     entry_point="envs.airsim_highlevel_hover:AirSimHoverCurriculumEnv"
 )
+register(
+    id="airsim_highlevel_hover_test-v0",
+    entry_point="envs.airsim_highlevel_hover_test:AirSimHoverTestProgressiveEnv"
+)

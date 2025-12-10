@@ -70,40 +70,40 @@ class AirSimHoverCurriculumEnv(gym.Env):
         # Upward Baseline Bias（避免 early crash）
         # ----------------------------------------
         self.use_upward_bias = True
-        self.bias_decay_steps = 1_000_000 
-        self.initial_upward_bias = -0.2  # m/s upward bias
+        self.init_upward_bias = -0.2
+        self.bias_decay_steps = 500_000
 
         print("Initialized AirSim Hover Curriculum Env.")
 
 
     # ------------------------------------------------------
-    # Difficulty progression (0~1) 對應 600 萬步、五階段
+    # Difficulty progression (0~1) 對應 150 萬步、五階段
     # ------------------------------------------------------
     def _get_difficulty(self):
-
         ts = self.total_steps
 
-        # stage 1: 0 ~ 300k → difficulty 0 ~ 0.1
-        if ts < 300_000:
-            return 0.1 * (ts / 300_000)
+        # Stage 1: 0 → 100k (difficulty 0 → 0.2)
+        if ts < 100_000:
+            return 0.2 * (ts / 100_000)
 
-        # stage 2: 300k ~ 1M → difficulty 0.1 ~ 0.3
+        # Stage 2: 100k → 300k (0.2 → 0.4)
+        elif ts < 300_000:
+            return 0.2 + 0.2 * ((ts - 100_000) / 200_000)
+
+        # Stage 3: 300k → 600k (0.4 → 0.6)
+        elif ts < 600_000:
+            return 0.4 + 0.2 * ((ts - 300_000) / 300_000)
+
+        # Stage 4: 600k → 1,000,000 (0.6 → 0.8)
         elif ts < 1_000_000:
-            return 0.1 + 0.2 * ((ts - 300_000) / 700_000)
+            return 0.6 + 0.2 * ((ts - 600_000) / 400_000)
 
-        # stage 3: 1M ~ 2.5M → difficulty 0.3 ~ 0.5
-        elif ts < 2_500_000:
-            return 0.3 + 0.2 * ((ts - 1_000_000) / 1_500_000)
-
-        # stage 4: 2.5M ~ 4M → difficulty 0.5 ~ 0.75
-        elif ts < 4_000_000:
-            return 0.5 + 0.25 * ((ts - 2_500_000) / 1_500_000)
-
-        # stage 5: 4M ~ 6M → difficulty 0.75 ~ 1.0
-        else:
-            return 0.75 + 0.25 * ((ts - 4_000_000) / 2_000_000)
+        # Stage 5: 1,000,000 → 1,500,000 (0.8 → 1.0)
+        elif ts < 1_500_000:
+            return 0.8 + 0.2 * ((ts - 1_000_000) / 500_000)
 
         return 1.0
+
 
     # ======================================================
     # Upward baseline bias（避免 AirSim 一直掉）
@@ -116,7 +116,7 @@ class AirSimHoverCurriculumEnv(gym.Env):
             return 0.0
 
         prog = self.total_steps / self.bias_decay_steps
-        return self.initial_upward_bias * (1.0 - prog)
+        return self.init_upward_bias * (1.0 - prog)
 
     # ------------------------------------------------------
     # AirSim Init
