@@ -6,8 +6,8 @@
 START_NUM=41451
 NUM_COPIES=4
 
-SCRIPT_LOG_DIR="./ppo_logs_easymode"
-TRAIN_EXTRA_ARGS=""    
+SCRIPT_LOG_DIR="./ppo_logs_advance"
+TRAIN_EXTRA_ARGS=""
 CREATED_NUMS=()
 
 ###############################################
@@ -44,8 +44,12 @@ echo "============================"
 ###############################################
 SETTINGS_DIR="/home/jonas/Documents/AirSim"
 TARGET_DIR="/home/jonas/Documents/AirSim"
+
 LINUX_SRC="/home/jonas/lai/LinuxNoEditor"
 LINUX_DEST="/home/jonas/lai"
+
+PRETRAINED_MODEL="/home/jonas/lai/airsim/ppo_logs_easymode/final_model.zip"
+
 
 CHECKPOINT_DIR="${SCRIPT_LOG_DIR}/episode_models"
 LATEST_CKPT="${CHECKPOINT_DIR}/latest.zip"
@@ -53,21 +57,25 @@ LATEST_CKPT="${CHECKPOINT_DIR}/latest.zip"
 ###############################################
 # Build train commands
 ###############################################
-build_train_cmd_no_resume() {
-    TRAIN_CMD="python main_multi.py \
-        --env_id airsim_highlevel_hover-v0 \
+
+# 第一次啟動：永遠用 pretrained，不讀 latest
+build_train_cmd_initial() {
+    TRAIN_CMD="python main_multi_advance.py \
+        --env_id airsim_highlevel_advance_hover-v0 \
         --log_dir $SCRIPT_LOG_DIR \
+        --pretrained $PRETRAINED_MODEL \
         $TRAIN_EXTRA_ARGS"
 }
 
+# Crash 後：改為 resume 模式（讀最新 latest）
 build_train_cmd_resume() {
     if [ ! -f "$LATEST_CKPT" ]; then
         echo "[錯誤] 找不到 latest checkpoint：$LATEST_CKPT"
         exit 1
     fi
 
-    TRAIN_CMD="python main_multi.py \
-        --env_id airsim_highlevel_hover-v0 \
+    TRAIN_CMD="python main_multi_advance.py \
+        --env_id airsim_highlevel_advance_hover-v0 \
         --log_dir $SCRIPT_LOG_DIR \
         --resume $LATEST_CKPT \
         $TRAIN_EXTRA_ARGS"
@@ -76,9 +84,8 @@ build_train_cmd_resume() {
 ###############################################
 # 0. Training process control
 ###############################################
-
 get_training_pid() {
-    pgrep -f "python main_multi.py"
+    pgrep -f "python main_multi_advance.py"
 }
 
 kill_training() {
@@ -93,7 +100,7 @@ kill_training() {
 }
 
 ###############################################
-# 1. Prepare AirSim
+# 1. Prepare AirSim instances
 ###############################################
 prepare_instances() {
     echo "===== 建立 AirSim Instance ====="
@@ -121,7 +128,7 @@ prepare_instances() {
 }
 
 ###############################################
-# 2. Start UE4 (with ECHO)
+# 2. Start UE4 instances
 ###############################################
 start_all_blocks() {
     echo "===== 啟動所有 Blocks instance ====="
@@ -130,7 +137,6 @@ start_all_blocks() {
     for idx in "${!CREATED_NUMS[@]}"; do
         NUM=${CREATED_NUMS[$idx]}
         APP_DIR="$LINUX_DEST/LinuxNoEditor${NUM}"
-        CMD=""
         NEW_SETTINGS="$TARGET_DIR/settings${NUM}.json"
 
         if [ $idx -lt $((NUM_COUNT - 1)) ]; then
@@ -140,7 +146,6 @@ start_all_blocks() {
         fi
 
         echo "[EXEC] $CMD"
-
         gnome-terminal -- bash -c "$CMD; exec bash"
         sleep 2
     done
@@ -160,7 +165,7 @@ kill_all_blocks() {
 }
 
 ###############################################
-# 4. Start Training (with ECHO)
+# 4. Start Training
 ###############################################
 start_training() {
     echo "===== 啟動訓練 ====="
@@ -169,18 +174,17 @@ start_training() {
 }
 
 ###############################################
-# 5. Monitor & auto resume
+# 5. Monitor
 ###############################################
 monitor_loop() {
     echo "===== 開始監控 UE4 crash ====="
 
     while true; do
         for NUM in "${CREATED_NUMS[@]}"; do
-
-            if ! pgrep -f "LinuxNoEditor${NUM}/Blocks" > /dev/null 2>&1; then
+            if ! pgrep -f "LinuxNoEditor${NUM}/Blocks" > /dev/null; then
                 echo "[警告] UE4 Crash Detected at port=$NUM"
 
-                kill_training         # <==== 新增
+                kill_training
                 kill_all_blocks
                 start_all_blocks
 
@@ -200,7 +204,8 @@ monitor_loop() {
 prepare_instances
 start_all_blocks
 
-build_train_cmd_no_resume
+# 初次訓練一定使用 pretrained
+build_train_cmd_initial
 start_training
 
 monitor_loop
